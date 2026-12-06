@@ -49,8 +49,9 @@ CAP = {"P_cap_g": (1e10, 1e12, "l"),      # installable power, ground (W)
        "tau_res": (10.0, 100.0, "l"),     # residence time of trapped antiprotons (yr) -> standing inventory Q tau
        "G_r": (1.18, 1.34, "u"),          # Saturn/Earth GCR intensity ratio (Roussos et al. 2020, 2.0-3.5 %/au)
        "N_st": (2.0, 16.0, "l")}          # number of stations, architecture E
-Q_EARTH = 2e-12 / 1e3                      # kg/yr: fill rate of Earth's trapped antiproton belt (Bickford 2007, 2 ng/yr)
-Q_RING = 250e-9                            # kg/yr: theoretical ring-production estimate at Saturn (Bickford 2007, 250 ug/yr)
+NG, UG = 1e-12, 1e-9                       # one nanogram and one microgram in kg
+Q_EARTH = 2.0 * NG                         # kg/yr: fill rate of Earth's trapped antiproton belt (Bickford 2007, 2 ng/yr)
+Q_RING = 250.0 * UG                        # kg/yr: theoretical ring-production estimate at Saturn (Bickford 2007, 250 ug/yr)
 ALL = {**DESIGN, **TECH, **CAP}
 ARCH = ("A", "B", "D", "E")                # C = B with the capture objective
 
@@ -84,11 +85,15 @@ def evaluate(S, arch, objective):
     m_sail = S["sig_s"] * np.pi * S["r_s"] ** 2
     m = S["m_pl"] + m_sail
     sigma = m / (np.pi * S["r_s"] ** 2)
-    space = arch in ("A", "D", "E")
+    space = arch in ("A", "D", "E", "E2")
     trans = np.ones_like(m) if space else S["tau_atm"]
     refl = S["R_L"] + 0.5 * S["A_L"]                       # momentum factor of a near-perfect reflector
-    N = np.floor(S["N_st"]) if arch == "E" else np.ones_like(m)
-    P_st, D_st = S["P"] / N, S["D"] / np.sqrt(N)           # equal total installed power and aperture area
+    N = np.floor(S["N_st"]) if arch in ("E", "E2") else np.ones_like(m)
+    # E : equal total hardware (total installed power and total aperture area of D shared by N stations)
+    # E2: equal per-station construction limit (each station has the full design aperture D, itself within the aperture cap,
+    #     so the total aperture area is N times larger); total installed power still equal to D
+    P_st = S["P"] / N
+    D_st = S["D"] / np.sqrt(N) if arch == "E" else S["D"] * np.ones_like(m)
     P_eff = P_st * trans * refl
     L = P.launch(m, P_eff, D_st, S["r_s"], S["beta"])
     # sequential stations: each contributes its own interception integral; the velocity-distance relation depends only
@@ -100,7 +105,7 @@ def evaluate(S, arch, objective):
     # E: the stations share the required illumination equally (each to X_req / N of its own reach); each station's
     # emitted/intercepted ratio is that of a single station run to that point, and the total intercepted energy is
     # (m c^2 / 2)(k - 1) / (transmission x reflectance factor).
-    if arch == "E":
+    if arch in ("E", "E2"):
         k = P.k_of_beta(S["beta"])
         E_int = 0.5 * m * P.C ** 2 * (k - 1.0) / (trans * refl)
         X1 = X_req / N
@@ -119,12 +124,13 @@ def evaluate(S, arch, objective):
     flux = P_st * trans / (np.pi * S["r_s"] ** 2)
     R["sail_T"], Cc["sail_T"] = S["A_L"] * flux, 2.0 * S["eps"] * P.SB * S["T_max"] ** 4
     R["accel"], Cc["accel"] = 2.0 * P_eff / (m * P.C), S["a_max"]
-    R["power"], Cc["power"] = P_st, (S["P_cap_s"] if space else S["P_cap_g"]) / (N if arch == "E" else 1.0)
+    R["power"], Cc["power"] = P_st, (S["P_cap_s"] if space else S["P_cap_g"]) / (N if arch in ("E", "E2") else 1.0)
     R["aperture"], Cc["aperture"] = D_st, (S["D_cap_s"] if space else S["D_cap_g"])
     t_total = P.ACEN["d"] / (S["beta"] * P.C) / P.YR + P.ACEN["d"] / P.C / P.YR
     R["duration"], Cc["duration"] = t_total, S["T_cap"]
     if objective == "capture":
-        vc = P.vcap(sigma, S["rmin"], S["R_vis"])
+        kap = S["kappa"] if "kappa" in S else P.KAPPA
+        vc = kap * P.vcap_bound(sigma, S["rmin"], S["R_vis"])
         R["capture"], Cc["capture"] = (S["beta"] * P.C) ** 2, vc ** 2
         R["star_T"], Cc["star_T"] = S["A_vis"] * P.stellar_flux(S["rmin"]), 2.0 * S["eps"] * P.SB * S["T_max"] ** 4
     if arch == "A":
@@ -136,7 +142,7 @@ def evaluate(S, arch, objective):
         R["storage"], Cc["storage"] = E_el / S["e_st"], S["M_st"]
     elif arch == "B":
         R["energy"], Cc["energy"] = E_el, S["E_grid"]
-    else:  # E: each station stores its share; same storage technology and total budget as D
+    else:  # E, E2: each station stores its share; same storage technology and total budget as D
         R["storage"], Cc["storage"] = E_el / S["e_st"], S["M_st"]
     out = {"m": m, "sigma": sigma, "E_src": E_src, "E_el": E_el, "t_total": t_total, "t_launch": t_launch, "R": R, "C": Cc,
            "b_max": L["b_max"]}

@@ -6,9 +6,9 @@ from docx.shared import Pt, Inches
 
 OUT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 d = Document()
-st = d.styles["Normal"]; st.font.name = "Times New Roman"; st.font.size = Pt(11); st.paragraph_format.space_after = Pt(6)
+st = d.styles["Normal"]; st.font.name = "Times New Roman"; st.font.size = Pt(11); st.paragraph_format.space_after = Pt(4)
 for s in d.sections:
-    s.left_margin = s.right_margin = Inches(1.0); s.top_margin = s.bottom_margin = Inches(0.9)
+    s.left_margin = s.right_margin = Inches(0.9); s.top_margin = s.bottom_margin = Inches(0.7)
 for t in ("Leon Sandler", "Independent Researcher, Northbrook, Illinois 60062, USA", "sandler.leon@gmail.com   ORCID 0009-0007-4584-808X", "6 December 2026", "",
           "The Editor", "Journal of the British Interplanetary Society", ""):
     d.add_paragraph(t)
@@ -23,12 +23,10 @@ for t in (
     "photon-momentum transfer with diffraction-limited interception (validated against direct integration), a photogravitational capture bound "
     "calibrated to published trajectory results, a conservation-consistent antimatter energy account, conditional antiproton source-loss scenarios and "
     "conduction and creep limits for an icy-moon facility, and expresses every constraint as a normalised margin that identifies the limiting "
-    "subsystem. Three hypotheses were stated in advance; all three are supported, H3 only under stated conditions.",
-    "The work is a substantially revised and retargeted version of a manuscript that Advances in Space Research did not accept. The revision corrects "
-    "the light-sail energy model and the antimatter energy accounting that the reviewers identified as incorrect, replaces an unjustified Earth-to-Saturn "
-    "extrapolation by conditional source-loss scenarios, adds the icy-moon thermal and geomechanical analysis, couples all subsystems and compares "
-    "alternative architectures.",
-    "Code, results and tests are openly available (GitHub release v1.0.0, archived on Zenodo, DOI 10.5281/zenodo.24900564); the manuscript itself has not "
+    "subsystem. Three hypotheses were stated in advance; all three are supported, H3 provisionally and only under stated conditions. Rare outcomes are "
+    "reported with exact intervals, and the capture results are repeated for three calibrations of the capture bound.",
+    "Code, results and tests are openly available (https://github.com/sandlerleon/interstellar-feasibility, archived on Zenodo, concept DOI "
+    "10.5281/zenodo.24900563); the manuscript itself has not "
     "been posted as a preprint. The paper has not been presented at a conference and is not under consideration elsewhere. I am the sole author, have "
     "no conflict of interest and received no funding. A generative AI tool (Claude, Anthropic) assisted with code, figures and language editing, as "
     "acknowledged in the paper; I take full responsibility for the content. I would prefer the free (Green) publication route.",

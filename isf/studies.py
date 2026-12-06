@@ -12,7 +12,15 @@ from . import mission as M
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEED = 20261206
-CASES = [("A", "flyby"), ("A", "capture"), ("B", "flyby"), ("B", "capture"), ("D", "flyby"), ("D", "capture"), ("E", "flyby"), ("E", "capture")]
+CASES = [("A", "flyby"), ("A", "capture"), ("B", "flyby"), ("B", "capture"), ("D", "flyby"), ("D", "capture"), ("E", "flyby"), ("E", "capture"),
+         ("E2", "flyby"), ("E2", "capture")]
+
+
+def cp_interval(k, n, a=0.05):
+    from scipy.stats import beta as Bd
+    lo = 0.0 if k == 0 else float(Bd.ppf(a / 2, k, n - k + 1))
+    hi = 1.0 if k == n else float(Bd.ppf(1 - a / 2, k + 1, n - k))
+    return [lo, hi]
 
 
 def chunked(S, arch, obj, chunk=20000):
@@ -45,6 +53,20 @@ def study_validation():
     L = P.launch(m, Pw * (0.999 + 0.5e-4), 1e6, r, b)
     out["partial"] = {"t_ode": t, "t_approx": float(L["t_end"]), "E_ode": E, "E_approx": float(L["t_emit"] * Pw)}
     out["capture"] = {"bound_kms": float(P.vcap_bound(P.HH_SIGMA, 5.0) / 1e3), "HH_kms": P.HH_VCAP / 1e3, "kappa": P.KAPPA}
+    # distributed stations: mission-model approximation (architecture E) against sequential integration with the carried-over speed
+    seq = []
+    rng = np.random.default_rng(SEED + 9)
+    for _ in range(12):
+        m = 10 ** rng.uniform(-3.3, -1.5); r = 10 ** rng.uniform(0.2, 1.3); b = 10 ** rng.uniform(-1.5, -0.65); N = int(rng.choice([2, 4, 8, 16]))
+        Ptot = 10 ** rng.uniform(10.5, 11.7); Dtot = 10 ** rng.uniform(3.7, 4.6)
+        S1 = {k: np.array([v]) for k, v in dict(m_pl=m / 2, sig_s=(m / 2) / (np.pi * r * r), r_s=r, P=Ptot, D=Dtot, beta=b, N_st=N, R_L=1.0, A_L=0.0,
+                                               eps=0.5, T_max=1500.0, a_max=1e9, eta_L=0.5, T_cap=1e4, P_cap_s=1e14, D_cap_s=1e7, e_st=1e6, M_st=1e12).items()}
+        ev = M.evaluate(S1, "E", "flyby")
+        o = P.sequential_ode(m, Ptot / N, Dtot / np.sqrt(N), r, b, N)
+        if o is None or not np.isfinite(ev["E_src"][0]):
+            continue
+        seq.append({"m": m, "r": r, "beta": b, "N": N, "E_approx": float(ev["E_src"][0]), "E_ode": o["E_src"], "beta_ode": o["beta_end"]})
+    out["sequential"] = seq
     # cavity: steady closed form vs long transient
     # same geometry as the closed form with a fixed outer temperature at R_out = 20 r_c: a ln(T/T_s) = P/(4 pi) (1/r_c - 1/R_out)
     Pc, rc, Ro = 5e4, 20.0, 400.0
@@ -146,7 +168,8 @@ def study_mc(n=200_000, nboot=400):
         ratio = np.where(bp > 0, bj / np.maximum(bp, 1e-300), np.nan)
         u, c = np.unique(lim, return_counts=True)
         res["cases"][arch + "_" + obj] = {
-            "keys": keys, "feasible": float(feas.mean()), "n_feasible": int(feas.sum()), "marginal_pass": dict(zip(keys, marg.tolist())),
+            "keys": keys, "feasible": float(feas.mean()), "n_feasible": int(feas.sum()), "feasible_ci": cp_interval(int(feas.sum()), n),
+            "marginal_pass": dict(zip(keys, marg.tolist())),
             "product_marginals": prod, "joint_ci": [float(np.percentile(bj, 2.5)), float(np.percentile(bj, 97.5))],
             "product_ci": [float(np.percentile(bp, 2.5)), float(np.percentile(bp, 97.5))],
             "ratio_ci": [float(np.nanpercentile(ratio, 2.5)), float(np.nanpercentile(ratio, 97.5))] if np.isfinite(ratio).any() else None,
@@ -159,13 +182,17 @@ def study_mc(n=200_000, nboot=400):
             sup = S["supply"][:20000]
             res["cases"][arch + "_" + obj]["supply_gap_orders"] = {s_: [float(np.percentile(sh[(sup == s_) & np.isfinite(sh)], q)) for q in (5, 50, 95)] for s_ in ("earth", "ring")}
             res["cases"][arch + "_" + obj]["m_pbar_g"] = [float(np.percentile(ev["m_pbar"][np.isfinite(ev["m_pbar"])] * 1e3, q)) for q in (5, 50, 95)]
+            # perfect collection (eta_coll = 1), reported separately
+            Qs = np.where(sup == "earth", M.Q_EARTH * S["G_r"][:20000], M.Q_RING)
+            gp = np.log10(ev["m_pbar"] / (Qs * (S["T_h"][:20000] + S["tau_res"][:20000])))
+            res["cases"][arch + "_" + obj]["supply_gap_perfect"] = {s_: [float(np.percentile(gp[(sup == s_) & np.isfinite(gp)], q)) for q in (5, 50, 95)] for s_ in ("earth", "ring")}
         print(arch, obj, "%.5f" % feas.mean(), "%.0fs" % (time.time() - t0), flush=True)
     return res, S
 
 
 # ------------------------------------------------------------------ H3: distributed vs single space array, paired
-def study_h3(S, n=200_000):
-    keysD, MD, _ = chunked(S, "D", "flyby"); keysE, ME, _ = chunked(S, "E", "flyby")
+def study_h3(S, n=200_000, arch_e="E"):
+    keysD, MD, _ = chunked(S, "D", "flyby"); keysE, ME, _ = chunked(S, arch_e, "flyby")
     mD, mE = MD.min(0), ME.min(0)
     out = {"D_feasible": float((mD >= 0).mean()), "E_feasible": float((mE >= 0).mean()),
            "E_feasible_D_not": float(((mE >= 0) & (mD < 0)).mean()), "D_feasible_E_not": float(((mD >= 0) & (mE < 0)).mean()),
@@ -177,13 +204,102 @@ def study_h3(S, n=200_000):
             out["by_D_limit_" + k] = {"share": float(sel.mean()), "E_better": float((mE[sel] > mD[sel]).mean()),
                                       "E_rescues": float(((mE[sel] >= 0) & (mD[sel] < 0)).mean())}
     for obj in ("capture",):
-        _, MD2, _ = chunked(S, "D", obj); _, ME2, _ = chunked(S, "E", obj)
+        _, MD2, _ = chunked(S, "D", obj); _, ME2, _ = chunked(S, arch_e, obj)
         out[obj] = {"D_feasible": float((MD2.min(0) >= 0).mean()), "E_feasible": float((ME2.min(0) >= 0).mean()),
                     "E_feasible_D_not": float(((ME2.min(0) >= 0) & (MD2.min(0) < 0)).mean())}
     return out
 
 
 # ------------------------------------------------------------------ H2: Pareto sets for flyby vs capture
+def study_kappa(S):
+    """capture feasibility under three capture-model calibrations: conservative 0.8 (assumed), uncalibrated bound 1.0,
+    benchmark calibration 1.062"""
+    out = {}
+    for kap in (0.8, 1.0, P.KAPPA):
+        S2 = dict(S); S2["kappa"] = np.full(len(S["m_pl"]), kap)
+        out["%.3f" % kap] = {}
+        for arch in ("B", "D", "E"):
+            keys, Mi, ex = chunked(S2, arch, "capture")
+            k = int((Mi.min(0) >= 0).sum())
+            out["%.3f" % kap][arch] = {"n_feasible": k, "feasible": k / len(S["m_pl"]), "ci": cp_interval(k, len(S["m_pl"]))}
+    return out
+
+
+def study_A_targeted(n=2_000_000, chunk=200_000):
+    """architecture A with ten times the sample: feasible counts, the properties of the feasible samples and their
+    infrastructure diagnostics (not part of the screening margins): launch waste heat to be buffered (laser and
+    conversion losses), Brillouin storage volume at 10 T"""
+    rng = np.random.default_rng(SEED + 20)
+    res = {}
+    for obj in ("flyby", "capture"):
+        k = 0; rows = []
+        for lo in range(0, n, chunk):
+            S = M.sample(chunk, rng)
+            keys, Mi, ex = chunked(S, "A", obj)
+            f = Mi.min(0) >= 0
+            k += int(f.sum())
+            if f.any():
+                ev = M.evaluate({kk: v[f] for kk, v in S.items()}, "A", obj)
+                E_ann = ev["m_pbar"] * 2.0 * P.C ** 2
+                waste = (E_ann - ev["E_el"]) + (ev["E_el"] - ev["E_src"])
+                cp_int = 7.49 / 2 * (273.15 ** 2 - 70 ** 2) + 90 * (273.15 - 70) + 334e3
+                for j in range(int(f.sum())):
+                    rows.append({"supply": str(S["supply"][f][j]), "eta_coll": float(S["eta_coll"][f][j]), "m_pl_g": float(S["m_pl"][f][j] * 1e3),
+                                 "beta": float(S["beta"][f][j]), "m_pbar_mg": float(ev["m_pbar"][j] * 1e6), "E_src_TJ": float(ev["E_src"][j] / 1e12),
+                                 "waste_TJ": float(waste[j] / 1e12), "ice_m3": float(waste[j] / cp_int / P.RHO_ICE),
+                                 "V_brillouin_10T_m3": float(P.brillouin_volume(ev["m_pbar"][j] / P.M_P, 10.0)), "t_total": float(ev["t_total"][j])})
+        res[obj] = {"n": n, "n_feasible": k, "feasible": k / n, "ci": cp_interval(k, n), "samples": rows}
+        print("A targeted", obj, k, flush=True)
+    return res
+
+
+def _pareto_run(args):
+    seed, n, kappas = args
+    rng = np.random.default_rng(SEED + 100 + seed)
+    S = M.sample(n, rng, overrides=OPTIMISTIC)
+    out = {}
+    keys, Mi, ex = chunked(S, "D", "flyby")
+    feas = Mi.min(0) >= 0
+    f1, f2 = ex["t_total"][feas], (ex["E_src"] / S["m_pl"])[feas]; pm = pareto_mask(f1, f2); idx = np.where(feas)[0][pm]
+    out["flyby"] = {"n_feasible": int(feas.sum()), "sigma": ex["sigma"][idx].tolist(), "beta": S["beta"][idx].tolist(), "min_t": float(f1.min())}
+    for kap in kappas:
+        S2 = dict(S); S2["kappa"] = np.full(n, kap)
+        keys, Mi, ex = chunked(S2, "D", "capture")
+        feas = Mi.min(0) >= 0
+        if not feas.any():
+            out["cap_%.3f" % kap] = {"n_feasible": 0}; continue
+        f1, f2 = ex["t_total"][feas], (ex["E_src"] / S["m_pl"])[feas]; pm = pareto_mask(f1, f2); idx = np.where(feas)[0][pm]
+        out["cap_%.3f" % kap] = {"n_feasible": int(feas.sum()), "sigma": ex["sigma"][idx].tolist(), "beta": S["beta"][idx].tolist(), "min_t": float(f1.min())}
+    return seed, out
+
+
+def study_pareto_stability(seeds=(1, 2, 3, 4, 5), n=300_000, workers=3):
+    """Pareto fronts re-derived from independent samples (seeds) and for three capture calibrations; effect size = ratio of
+    the median total sail loading of the flyby front to that of the capture front, with a bootstrap interval within each
+    run and the spread across runs (Pareto-selected designs are not independent observations, so no significance test)"""
+    from multiprocessing import Pool
+    kappas = (0.8, 1.0, P.KAPPA)
+    with Pool(workers) as pool:
+        runs = dict(pool.map(_pareto_run, [(s_, n, kappas) for s_ in seeds]))
+    rng = np.random.default_rng(SEED + 7)
+    out = {"seeds": list(seeds), "n": n, "kappas": list(kappas), "runs": {}}
+    for kap in kappas:
+        ratios, bci, tmin, bratio = [], [], [], []
+        for s_ in seeds:
+            fl, cp = runs[s_]["flyby"], runs[s_]["cap_%.3f" % kap]
+            if cp["n_feasible"] == 0 or len(cp["sigma"]) < 2:
+                continue
+            a, b = np.array(fl["sigma"]), np.array(cp["sigma"])
+            r = np.median(a) / np.median(b); ratios.append(float(r))
+            bs = [np.median(rng.choice(a, len(a))) / np.median(rng.choice(b, len(b))) for _ in range(2000)]
+            bci.append([float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))])
+            tmin.append(cp["min_t"]); bratio.append(float(np.median(fl["beta"]) / np.median(cp["beta"])))
+        out["runs"]["%.3f" % kap] = {"sigma_ratio": ratios, "sigma_ratio_ci": bci, "min_t_capture": tmin, "beta_ratio": bratio,
+                                    "n_feasible_capture": [runs[s_]["cap_%.3f" % kap]["n_feasible"] for s_ in seeds]}
+    out["min_t_flyby"] = [runs[s_]["flyby"]["min_t"] for s_ in seeds]
+    return out
+
+
 def pareto_mask(f1, f2):
     o = np.lexsort((f2, f1)); best = np.inf; keep = np.zeros(len(f1), bool)
     for i in o:
@@ -310,7 +426,10 @@ if __name__ == "__main__":
     R["icymoon"] = study_icymoon(); print("analytic studies", flush=True)
     R["mc"], S = study_mc()
     R["convergence"] = study_convergence(S)
-    R["h3"] = study_h3(S); print("h3", flush=True)
+    R["h3"] = study_h3(S); R["h3_E2"] = study_h3(S, arch_e="E2"); print("h3", flush=True)
+    R["kappa"] = study_kappa(S); print("kappa", flush=True)
+    R["A_targeted"] = study_A_targeted(); print("A targeted", flush=True)
+    R["pareto_stability"] = study_pareto_stability(); print("pareto stability", flush=True)
     R["pareto"] = study_pareto(); print("pareto", flush=True)
     R["maps"] = study_maps(); print("maps", flush=True)
     R["sobol"] = study_sobol(); print("sobol", flush=True)

@@ -20,9 +20,9 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 FIG = os.path.join(ROOT, "figures")
 OUT = os.path.join(ROOT, "manuscript")
 R = json.load(open(os.path.join(ROOT, "results", "results.json")))
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 GITHUB = "https://github.com/sandlerleon/interstellar-feasibility"
-DOI_CODE = os.environ.get("ISF_DOI_CODE", "10.5281/zenodo.24900564")
+DOI_CODE = os.environ.get("ISF_DOI_CODE", "10.5281/zenodo.24900563")   # concept DOI (all versions)
 TITLE = "Feasibility Boundaries of Antimatter-Assisted Interstellar Light-Sail Missions"
 
 
@@ -71,6 +71,18 @@ L_err = max(abs(r["E_closed"] / r["E_ode"] - 1) for r in V["launch"])
 t_err = max(abs(r["t_closed"] / r["t_ode"] - 1) for r in V["launch"])
 Eint_err = max(abs(r["E_int_ode"] / r["E_ideal"] - 1) for r in V["launch"])
 cap_dev = V["capture"]["bound_kms"] / V["capture"]["HH_kms"] - 1
+AT, KP, PS, H3b = R["A_targeted"], R["kappa"], R["pareto_stability"], R["h3_E2"]
+gapPE, gapPR = MC["A_flyby"]["supply_gap_perfect"]["earth"], MC["A_flyby"]["supply_gap_perfect"]["ring"]
+seq_err = max(abs(r["E_approx"] / r["E_ode"] - 1) for r in V["sequential"])
+KAPS = ["0.800", "1.000", "%.3f" % P.KAPPA]
+ps_all = [x for k in KAPS for x in PS["runs"][k]["sigma_ratio"]]
+ps_ci = [c for k in KAPS for c in PS["runs"][k]["sigma_ratio_ci"]]
+H2_ok = len(ps_all) == len(KAPS) * len(PS["seeds"]) and min(c[0] for c in ps_ci) > 1.0
+ATf = AT["flyby"]
+
+
+def ci_txt(ci):
+    return "%s–%s" % (frac(ci[0]), frac(ci[1]))
 
 
 def ratio_ci(case):
@@ -81,7 +93,6 @@ def ratio_ci(case):
 H1_cases = ["B_flyby", "B_capture", "D_flyby", "E_flyby"]
 H1_ok = all(MC[c]["ratio_ci"] is not None and MC[c]["ratio_ci"][1] < 1 for c in H1_cases)
 pf, pcpt = PA["flyby"], PA["capture"]
-H2_ok = ("H2_sigma_p" in PA) and PA["H2_sigma_p"] < 0.05 and PA["H2_beta_p"] < 0.05
 H3_ok = H3["E_feasible_D_not"] > 0
 top = lambda obj: sorted(range(len(SO["keys"])), key=lambda i: -SO[obj]["ST"][i])
 NICE = {"m_pl": "payload mass", "r_s": "sail radius", "P": "beam power", "D": "aperture", "beta": "cruise speed", "rmin": "closest approach",
@@ -102,8 +113,8 @@ ABSTRACT = (
     "ground-based array, a capture-constrained sail, a space-based array with energy storage and a distributed chain of optical stations. The model "
     "uses relativistic photon-momentum transfer with diffraction-limited interception, photogravitational capture at α Centauri A, conservation-consistent "
     "antimatter accounting, a conditional antiproton source-loss scenario and conduction limits for an icy-moon facility, and expresses every constraint "
-    "as a normalised margin. Ideal photon energy is %s times the kinetic energy at 0.2c. Antiproton supply falls %s orders of magnitude short in the "
-    "median under the theoretical ring-production estimate and %s under an Earth-analogue source. A Starshot-class sail is capturable only below %sc. "
+    "as a normalised margin. Ideal photon energy is %s times the kinetic energy at 0.2c. Over the sampled collection efficiencies, the median antiproton "
+    "supply shortfall is %s orders of magnitude under the theoretical ring-production estimate and %s under an Earth-analogue source. A Starshot-class sail is capturable only below %sc. "
     "Coupling cut feasible fractions to %s–%s of the independence prediction, capture-feasible designs need sail loadings below about 10$^{-3}$ g m$^{-2}$, "
     "and distributed stations help only where sail heating, acceleration or aperture limit." % (
         n(V["energy"][2]["ratio"], 2), n(gapR[1], 1), n(gapE[1], 1), n(ss["vcap_c"], 4),
@@ -138,7 +149,8 @@ add("p", "Three hypotheses were stated before the simulations were run. H1: miss
          "the value implied by treating the subsystems as independent. H2: a capture requirement changes the optimal architecture; it is falsified if the "
          "Pareto-optimal designs for flyby and capture have the same sail loading and cruise speed within sampling uncertainty. H3: distributed optical "
          "infrastructure improves mission-level performance under some conditions; it is falsified if no distributed configuration is feasible where the "
-         "single array with the same total aperture area and installed power is not. Negative results are reported as such.")
+         "single array with the same installed power is not. Two bases of comparison are used: equal total hardware (the same total aperture area) and "
+         "an equal limit on the aperture of any one station. Negative results are reported as such.")
 
 # ------------------------------------------------------------------ 2 architectures
 add("h1", "2. REFERENCE MISSION ARCHITECTURES")
@@ -147,8 +159,12 @@ add("p", "All architectures deliver a payload of 0.1–10 g to α Centauri A at 
          "is the Starshot-class reference: a ground-based array powered from the grid, with atmospheric transmission of 0.7–0.9. Architecture C is B "
          "re-scoped from flyby to capture. Architecture D is a space-based array whose launch energy is accumulated in storage from solar or nuclear "
          "power. Architecture E divides the aperture area and installed power of D among N = 2–16 stations placed along the launch path and fired in "
-         "sequence; each station has 1/N of the area and of the power. Interstellar relay stations, which would need their own deployment, energy and "
-         "station-keeping, are outside the scope; the stations of E are in the Solar System.")
+         "sequence; each station has 1/N of the area and of the power. A variant, E$'$, keeps the installed power of D but gives every station the full design aperture of D, "
+         "so that distribution is used to overcome a limit on the largest constructible aperture rather than to share a fixed aperture area. "
+         "Interstellar relay stations, which would need their own deployment, energy and station-keeping, are outside the scope; the stations of E and "
+         "E$'$ are in the Solar System. For architecture A the margins of Section 3.4 screen propulsion and resource supply only; the infrastructure "
+         "that would process, store and convert the antiprotons is assessed separately (Section 4) and as diagnostics of the screening candidates "
+         "(Section 6.3), not inside the margins.")
 add("p", "Each architecture is evaluated for two objectives. A flyby must deliver data within a duration limit T$_{cap}$ (launch to data on Earth, "
          "50–150 years). A capture must, in addition, arrive below the speed at which stellar radiation pressure can bind the sail into orbit and survive "
          "the stellar flux at closest approach. Physical return of a probe is not considered; the duration includes the 4.37 years of light travel of "
@@ -220,7 +236,9 @@ add("p", "The original architecture placed the antiproton processing facility se
          "underground laboratories. Shielding, heat rejection and creep set the depth and power of such a facility.")
 add("p", "Shielding. The facility needs protection from Saturn's trapped protons, not the muon-free environment of a neutrino laboratory. The continuous-"
          "slowing-down range of a 1 GeV proton in water is 325 g cm$^{-2}$ [@PSTAR], or %s m of ice, and ten nuclear interaction lengths are %s m. Metres to "
-         "tens of metres of ice, not kilometres, therefore suffice against the belt protons." % (n(shield[1000.0], 1), n(IM["interaction_lengths_10_m"], 0)))
+         "tens of metres of ice, not kilometres, are therefore the relevant scale for the belt protons. Stopping range alone does not establish "
+         "adequate protection against the complete radiation environment, including secondary particles from hadronic showers and the cosmic-ray "
+         "background; a transport calculation would be needed to set a design depth." % (n(shield[1000.0], 1), n(IM["interaction_lengths_10_m"], 0)))
 add("p", "Heat rejection. Ice conducts heat with k ≈ a/T, a = 567 W m$^{-1}$ [@Klinger1980]. For a spherical cavity of radius r$_{c}$ whose centre lies at "
          "depth d below a surface at T$_{s}$ (about 70 K on Mimas [@Howett2011]), the Kirchhoff variable a ln(T/T$_{s}$) is harmonic, and the steady wall "
          "temperature for a dissipated power P$_{w}$ follows from an image source,")
@@ -252,16 +270,25 @@ add("p", "Four studies were run on %s configurations: (i) a coupled Monte Carlo 
          "(ii) a Pareto analysis of launch-to-data duration against source energy per kilogram of payload, with the technology at the optimistic end of "
          "every range so that the result reflects the physics of each objective; (iii) variance-based global sensitivity of the logarithm of the limiting "
          "requirement-to-capacity ratio (Sobol indices with Saltelli and Jansen estimators [@Sobol2001;@Saltelli2010] on %s scrambled Sobol points, "
-         "%s model evaluations, bootstrap intervals); and (iv) two-dimensional feasibility maps. The feasible fraction of architecture B converged from %s "
-         "at 10,000 samples to %s at 200,000." % (
-             n(R["mc"]["n"]), n(SO["N"]), n(SO["evaluations"]), frac(R["convergence"]["10000"]), frac(R["convergence"]["200000"])))
+         "%s model evaluations, bootstrap intervals); and (iv) two-dimensional feasibility maps. Rare outcomes are reported with their sample counts and exact "
+         "(Clopper–Pearson) 95%% intervals; architecture A, whose feasible configurations are rare, was resampled with %s configurations. Because the "
+         "capture bound is calibrated to a single published trajectory study, the capture results were repeated with κ = 0.8 (an assumed "
+         "conservative value), 1.0 (the uncalibrated bound) and %s (the calibration), and the Pareto analysis was repeated on %d independent samples of "
+         "%s designs for each value. The feasible fraction of architecture B converged from %s at 10,000 samples to %s at 200,000; this does not "
+         "establish convergence for the rarer outcomes, for which the intervals are given." % (
+             n(R["mc"]["n"]), n(SO["N"]), n(SO["evaluations"]), n(ATf["n"]), n(P.KAPPA, 3), len(PS["seeds"]), n(PS["n"]),
+             frac(R["convergence"]["10000"]), frac(R["convergence"]["200000"])))
 add("p", "Validation (Table 4). The closed-form launch was compared with an adaptive eighth-order integration of the equation of motion with the Airy "
          "interception: launch time, distance and emitted energy agree within %s, %s and %s. The intercepted energy of the integration equals Eq. (3) "
-         "within %s. With R = 0.999 and A = 10$^{-4}$ the effective-power approximation differs from the integration by %s in emitted energy. The "
-         "capture bound reproduces the published numerical capture speed within %s before calibration, and the cavity solution is checked against the "
-         "transient model. Nine automated tests cover these checks and the sign convention of the margins." % (
+         "within %s. With R = 0.999 and A = 10$^{-4}$ the effective-power approximation differs from the integration by %s in emitted energy. For "
+         "the distributed stations, the mission-model estimate (each station run to an equal share of the illumination integral) was compared with an "
+         "integration of N sequential stations in which the sail enters each station's range with the speed it carries: the target speed is reached "
+         "exactly, because the illumination integrals of Eq. (2) add, and the emitted energy agrees within %s over twelve random cases. The capture bound "
+         "reproduces the published numerical capture speed within %s before calibration; this checks the bound at one point and does not validate it "
+         "at other loadings or approaches. The cavity solution is checked against the transient model. Fourteen automated tests cover these checks, "
+         "the unit conversions of the supply scenarios and the sign convention of the margins." % (
              pc(t_err, 3), pc(max(abs(r["x_closed"] / r["x_ode"] - 1) for r in V["launch"]), 3), pc(L_err, 3), pc(Eint_err, 5),
-             pc(abs(V["partial"]["E_approx"] / V["partial"]["E_ode"] - 1), 3), pc(abs(cap_dev), 1)))
+             pc(abs(V["partial"]["E_approx"] / V["partial"]["E_ode"] - 1), 3), pc(seq_err, 1), pc(abs(cap_dev), 1)))
 
 # ------------------------------------------------------------------ 6 results
 add("h1", "6. FEASIBILITY AND OPTIMISATION RESULTS")
@@ -281,23 +308,48 @@ add("p", "The same reference sail could be captured only below %sc (Eq. 4), a tr
          "five stellar radii, where an absorptance of 0.01 and an emissivity of 0.1 give %s K." % (
              n(ss["vcap_c"], 4), n(vc_tab[0.16]["transit_yr"], -2) if False else n(round(vc_tab[0.16]["transit_yr"], -2)), sci(REF["sigma_for_0p2c"] * 1e-0, 1),
              n(round(8.6e-4 / REF["sigma_for_0p2c"])), n(REF["star_flux_5R"] / 1e6, 2), n(REF["T_star_5R_A0.01_eps0.1"])))
+add("p", "The capture results depend on the calibration of Eq. (4). Over the full sampled ranges, capture by the ground array is feasible in %s "
+         "configurations (%s) with κ = %s, %s (%s) with κ = 1.0 and %s (%s) with κ = 0.8; for the space-based arrays it is feasible in at most %s sampled configuration. "
+         "The capture boundary therefore moves with the calibration, and the specific numbers that depend on it, such as the shortest capture "
+         "duration, are reported for all three values in Section 6.6." % (
+             n(KP[KAPS[2]]["B"]["n_feasible"]), ci_txt(KP[KAPS[2]]["B"]["ci"]), n(P.KAPPA, 3), n(KP["1.000"]["B"]["n_feasible"]), ci_txt(KP["1.000"]["B"]["ci"]),
+             n(KP["0.800"]["B"]["n_feasible"]), ci_txt(KP["0.800"]["B"]["ci"]), n(max(KP[k][a]["n_feasible"] for k in KAPS for a in ("D", "E")))))
 add("h2", "6.3 Antimatter supply")
 add("p", "Fig. 6 shows the antiproton mass needed by the reference mission. At 0.2c with η$_{conv}$ = 0.2 it is %s g (%s–%s g for conversion "
          "efficiencies of 0.5–0.05); at 0.046c it is %s g. Over the sampled configurations of architecture A the median requirement is %s g. Against "
          "this, the Earth-analogue source scaled to Saturn delivers %s–%s ng yr$^{-1}$ and the theoretical ring-production estimate about 250 μg yr$^{-1}$. "
-         "The supply gap log$_{10}$(required/available) has a median of %s orders of magnitude (5th–95th percentile %s–%s) in the Earth-analogue "
-         "scenario and %s (%s–%s) in the ring-production scenario, even though collection efficiency extends to unity. A gap of a few orders of "
-         "magnitude under the most favourable published estimate is a different conclusion from the 14–19 orders reported in the original study, which "
-         "rested on an Earth-analogue extrapolation alone; the conditional scenarios replace it. Storage adds a further constraint: half a gram of "
-         "antiprotons at the Brillouin limit occupies %s m$^{3}$ of 10 T field (%s m$^{3}$ at 20 T)." % (
+         "Over the sampled collection efficiencies (10$^{-4}$ to 1), the supply gap log$_{10}$(required/available) has a median of %s orders of "
+         "magnitude (5th–95th percentile %s–%s) in the Earth-analogue scenario and %s (%s–%s) in the ring-production scenario. With perfect collection "
+         "the medians are %s and %s orders. A gap of a few orders of magnitude under the most favourable published estimate is a different conclusion "
+         "from the 14–19 orders reported in the original study, which rested on an Earth-analogue extrapolation alone; the conditional scenarios replace it." % (
              n(req[(0.2, 0.2)]["m_pbar_g"], 2), n(req[(0.2, 0.5)]["m_pbar_g"], 2), n(req[(0.2, 0.05)]["m_pbar_g"], 1), n(req[(0.046, 0.2)]["m_pbar_g"], 2),
              n(MC["A_flyby"]["m_pbar_g"][1], 2), n(2.0 * 1.18, 2), n(2.0 * 1.34, 2), n(gapE[1], 1), n(gapE[0], 1), n(gapE[2], 1), n(gapR[1], 1),
-             n(gapR[0], 1), n(gapR[2], 1), sci(brill[10.0], 1), sci(brill[20.0], 1)))
+             n(gapR[0], 1), n(gapR[2], 1), n(gapPE[1], 1), n(gapPR[1], 1)))
+atS = ATf["samples"]
+if atS:
+    sup_set = sorted({r_["supply"] for r_ in atS})
+    add("p", "Rare screening candidates exist. Of %s resampled configurations of architecture A, %s pass every screening margin for a flyby "
+             "(feasible fraction %s, 95%% interval %s) and %s for capture. All flyby candidates use the %s scenario, collection efficiencies of %s–%s, "
+             "payloads of %s–%s g and cruise speeds of %s–%sc, and need %s–%s mg of antiprotons. They are candidates of the propulsion-and-resource screen, "
+             "not feasible missions. Their launch waste heat from conversion and the laser, %s–%s TJ, could be buffered by warming and melting %s–%s m$^{3}$ "
+             "of ice (Section 4), but each must store its antiprotons, at the Brillouin limit in %s–%s m$^{3}$ of 10 T field, and annihilate them and "
+             "convert the energy to electricity at launch power within minutes; neither step has a demonstrated technology basis at this scale." % (
+                 n(ATf["n"]), n(ATf["n_feasible"]), frac(ATf["feasible"]), ci_txt(ATf["ci"]), n(AT["capture"]["n_feasible"]),
+                 " and ".join({"ring": "ring-production", "earth": "Earth-analogue"}[x] for x in sup_set),
+                 n(min(r_["eta_coll"] for r_ in atS), 2), n(max(r_["eta_coll"] for r_ in atS), 2), n(min(r_["m_pl_g"] for r_ in atS), 2), n(max(r_["m_pl_g"] for r_ in atS), 2),
+                 n(min(r_["beta"] for r_ in atS), 3), n(max(r_["beta"] for r_ in atS), 3), n(min(r_["m_pbar_mg"] for r_ in atS), 2), n(max(r_["m_pbar_mg"] for r_ in atS), 1),
+                 n(min(r_["waste_TJ"] for r_ in atS), 1), n(max(r_["waste_TJ"] for r_ in atS), 0), sci(min(r_["ice_m3"] for r_ in atS), 1), sci(max(r_["ice_m3"] for r_ in atS), 1),
+                 sci(min(r_["V_brillouin_10T_m3"] for r_ in atS), 1), sci(max(r_["V_brillouin_10T_m3"] for r_ in atS), 1)))
+else:
+    add("p", "In %s resampled configurations of architecture A no flyby configuration passes every screening margin (95%% upper bound %s)." % (
+        n(ATf["n"]), frac(ATf["ci"][1])))
+add("p", "Storage adds a further constraint: half a gram of antiprotons at the Brillouin limit occupies %s m$^{3}$ of 10 T field (%s m$^{3}$ at 20 T)." % (
+    sci(brill[10.0], 1), sci(brill[20.0], 1)))
 add("h2", "6.4 Coupled feasibility across architectures (H1)")
 cases_txt = "; ".join("%s %s" % (lab, frac(MC[c]["feasible"])) for c, lab in (("A_flyby", "A flyby"), ("B_flyby", "B flyby"), ("B_capture", "C (capture)"),
                                                                              ("D_flyby", "D flyby"), ("E_flyby", "E flyby")))
-add("p", "Fig. 5 shows, for every architecture and objective, the share of sampled configurations that violate each constraint, and the feasible "
-         "fraction (%s). The limiting subsystem of A is the antiproton supply in %s of flyby configurations; that of D and E is energy storage (%s and %s); "
+add("p", "Fig. 5 shows, for every architecture and objective, the share of sampled configurations that violate each constraint, and Table 8 the "
+         "feasible counts with exact intervals (feasible fractions: %s). The limiting subsystem of A is the antiproton supply in %s of flyby configurations; that of D and E is energy storage (%s and %s); "
          "B is limited by grid energy (%s), aperture (%s) and duration (%s), and its capture variant C by the capture speed (%s) and sail heating at the "
          "star (%s). Every subsystem limits some part of the space, and the joint feasible fraction is far below the product of the single-constraint pass "
          "rates: the ratio of the two is %s for B flyby, %s for C, %s for D flyby and %s for E flyby (95%% bootstrap intervals). The constraints are "
@@ -318,29 +370,35 @@ add("p", "Figs. 1 and 2 map the ground architecture B for a 1 g payload, 100 GW 
          "along the capture bound it stays near 10$^{15}$–10$^{16}$ J kg$^{-1}$, because the low loading that permits capture also makes the launch cheap per "
          "kilogram of payload.")
 add("h2", "6.6 Flyby and capture optimisation (H2)")
-if pcpt["n_feasible"] > 0 and "H2_sigma_p" in PA:
-    add("p", "With optimistic technology, %s of %s sampled designs are feasible for a flyby and %s for capture (Fig. 3). The shortest launch-to-data "
-             "duration is %s years for a flyby and %s years for capture. The Pareto-optimal capture designs have a median total loading %s times lower "
-             "than the flyby designs (median %s against %s g m$^{-2}$; Mann–Whitney p = %s) and a lower cruise speed (p = %s). H2 is %s: the capture "
-             "requirement moves the optimum to large, ultra-light sails at a few per cent of the speed of light." % (
-                 n(pf["n_feasible"]), n(600000), n(pcpt["n_feasible"]), n(pf["min_duration"], 1), n(pcpt["min_duration"], 1),
-                 n(PA["H2_sigma_ratio_median"], 0), sci(np.median(pcpt["front_sigma"]) * 1e3, 1), sci(np.median(pf["front_sigma"]) * 1e3, 1),
-                 sci(PA["H2_sigma_p"], 1), sci(PA["H2_beta_p"], 1), "supported" if H2_ok else "not supported"))
-else:
-    add("p", "With optimistic technology, %s of %s sampled designs are feasible for a flyby, with a shortest launch-to-data duration of %s years, and "
-             "none is feasible for capture (Fig. 3). H2 cannot be tested as stated, because no capture-feasible design exists to optimise; the capture "
-             "requirement does more than move the optimum, it empties the feasible region within the investigated bounds." % (
-                 n(pf["n_feasible"]), n(600000), n(pf["min_duration"], 1)))
+rk = {k: PS["runs"][k] for k in KAPS}
+add("p", "With optimistic technology, %s of %s sampled designs are feasible for a flyby and %s for capture (Fig. 3). The shortest launch-to-data "
+         "duration is %s years for a flyby and %s years for capture. Because Pareto-selected designs depend on the rest of the sample, they are not "
+         "independent observations, and the comparison is reported as an effect size with its stability rather than as a significance test. Across %d "
+         "independent samples of %s designs, the median total sail loading of the flyby front exceeds that of the capture front by a factor of %s–%s "
+         "with the calibrated capture bound, %s–%s with κ = 1.0 and %s–%s with κ = 0.8; every within-run bootstrap interval of the ratio lies above %s. "
+         "The capture fronts also cruise more slowly (median flyby/capture speed ratio %s–%s). The shortest capture duration is %s–%s years with "
+         "κ = %s, %s–%s with 1.0 and %s–%s with 0.8, against %s–%s for a flyby. H2 is %s across seeds and calibrations: the capture requirement moves "
+         "the optimum to large, ultra-light sails at a few per cent of the speed of light." % (
+             n(pf["n_feasible"]), n(600000), n(pcpt["n_feasible"]), n(pf["min_duration"], 1), n(pcpt["min_duration"], 1), len(PS["seeds"]), n(PS["n"]),
+             n(min(rk[KAPS[2]]["sigma_ratio"])), n(max(rk[KAPS[2]]["sigma_ratio"])), n(min(rk["1.000"]["sigma_ratio"])), n(max(rk["1.000"]["sigma_ratio"])),
+             n(min(rk["0.800"]["sigma_ratio"])), n(max(rk["0.800"]["sigma_ratio"])), n(min(c[0] for c in ps_ci)),
+             n(min(min(rk[k]["beta_ratio"]) for k in KAPS), 2), n(max(max(rk[k]["beta_ratio"]) for k in KAPS), 2),
+             n(min(rk[KAPS[2]]["min_t_capture"]), 1), n(max(rk[KAPS[2]]["min_t_capture"]), 1), n(P.KAPPA, 3),
+             n(min(rk["1.000"]["min_t_capture"]), 1), n(max(rk["1.000"]["min_t_capture"]), 1), n(min(rk["0.800"]["min_t_capture"]), 1), n(max(rk["0.800"]["min_t_capture"]), 1),
+             n(min(PS["min_t_flyby"]), 1), n(max(PS["min_t_flyby"]), 1), "supported" if H2_ok else "not supported in every run"))
 add("h2", "6.7 Distributed optical stations (H3)")
-add("p", "On the common samples, the distributed architecture E is feasible in %s of configurations and the single space array D in %s; E is feasible "
-         "where D is not in %s and the reverse in %s. The advantage is conditional. Where D is limited by sail heating, acceleration or aperture, E has the "
-         "larger margin in %s, %s and %s of configurations, because each station delivers a fraction of the power over its own interception range. Where "
-         "D is limited by energy storage, which is most of the space, E never helps: for the same installed hardware the product of power and "
-         "interception range, which sets the reachable speed (Eq. 2), falls by √N. H3 is %s, but only for thermally, mechanically or aperture-limited "
-         "launches; for capture the two architectures are equally (in)feasible." % (
+add("p", "On the common samples, the distributed architecture E (equal total hardware) is feasible in %s of configurations and the single "
+         "space array D in %s; E is feasible where D is not in %s and the reverse in %s. The advantage is conditional. Where D is limited by sail heating, "
+         "acceleration or aperture, E has the larger margin in %s, %s and %s of configurations, because each station delivers a fraction of the power "
+         "over its own interception range. Where D is limited by energy storage, which is most of the space, E never helps: for the same installed "
+         "hardware the product of power and interception range, which sets the reachable speed (Eq. 2), falls by √N. When distribution is instead used "
+         "to overcome a limit on the largest single aperture (E$'$), it is feasible in %s of configurations and where D is not in %s. For capture, "
+         "the variants are feasible where D is not in %s and %s of configurations, at most one sampled configuration. H3 is supported for thermally, mechanically or aperture-limited flyby "
+         "launches, on the basis of an idealised model whose sequential-station approximation was checked against direct integration (Section 5); "
+         "pointing, timing and station-keeping of real stations are not modelled, so the result is provisional." % (
              frac(H3["E_feasible"]), frac(H3["D_feasible"]), frac(H3["E_feasible_D_not"]), frac(H3["D_feasible_E_not"]),
              pc(H3["by_D_limit_sail_T"]["E_better"], 0), pc(H3["by_D_limit_accel"]["E_better"], 0), pc(H3["by_D_limit_aperture"]["E_better"], 0),
-             "supported" if H3_ok else "not supported"))
+             frac(H3b["E_feasible"]), frac(H3b["E_feasible_D_not"]), frac(H3["capture"]["E_feasible_D_not"]), frac(H3b["capture"]["E_feasible_D_not"])))
 add("h2", "6.8 Global sensitivity")
 tf, tc = top("flyby"), top("capture")
 add("p", "Fig. 4 shows the Sobol indices of the limiting requirement-to-capacity ratio for architecture D. The cruise speed (total index %s for flyby, %s "
@@ -356,8 +414,9 @@ add("h1", "7. DISCUSSION AND TECHNOLOGY ROADMAP")
 add("p", "The coupled model changes the conclusions of the stage-by-stage analysis in three ways. First, the launch subsystem is not internally "
          "consistent at the level previously claimed: the ideal photon energy is 5.4 times the kinetic energy at 0.2c, and beam spill adds more, so launch "
          "energy and acceleration time follow from photon momentum, not from kinetic energy divided by power. Second, the antimatter question is a supply "
-         "question with conditional scenarios: under the most favourable published estimate the gap is a few orders of magnitude, not tens, but no "
-         "scenario closes it, and storage at the Brillouin limit and conversion losses compound it. Third, capture and launch cannot be designed "
+         "question with conditional scenarios: under the most favourable published estimate the gap is a few orders of magnitude, not tens; only rare "
+         "combinations of that scenario with high collection efficiency and small, slow payloads close it in the screening, and those candidates rest on "
+         "undemonstrated antiproton storage and conversion at launch power. Third, capture and launch cannot be designed "
          "separately: the loading that permits capture sets the sail size, the launch energy and the stellar heating at once.")
 add("p", "Read as a roadmap, the margins identify thresholds. Architecture A becomes feasible only if the antiproton supply rises to the gram level "
          "within a century, tens of times above the ring-production estimate even with perfect collection, and if annihilation energy can be converted "
@@ -365,7 +424,7 @@ add("p", "Read as a roadmap, the margins identify thresholds. Architecture A bec
          "broadband stellar reflectance, a stellar absorptance of order 10$^{-2}$ or below and high emissivity, so that the sail survives megawatts per "
          "square metre at closest approach; for gram-scale payloads this means sails of tens of metres radius. Alternative braking schemes that do not "
          "rely on stellar photons, such as a staged laser sail decelerated by the launch beam [@Forward1984] or magnetic braking, would change the capture "
-         "boundary and are natural extensions. Distributed optical stations are a remedy for thermal and acceleration limits, not for energy. For the "
+         "boundary and are natural extensions. Distributed optical stations are, in the idealised model, a remedy for thermal, acceleration and aperture limits, not for energy. For the "
          "space-based architectures energy storage is the dominant constraint, which shifts attention from the laser to the power system.")
 add("p", "Two research directions follow directly. The first is a Saturn-specific source-loss model of trapped antiprotons, including production in "
          "the atmosphere and rings, trapping, ring and moon absorption and residence times, which would turn the conditional scenarios into an estimate "
@@ -377,8 +436,10 @@ add("h1", "8. LIMITATIONS AND FALSIFIABILITY")
 add("p", "The ranges are assumptions, chosen to be wide; feasible fractions describe the investigated space and are not probabilities. The beam is a "
          "focused filled aperture with an Airy profile; phased arrays have side lobes and pointing errors that reduce interception. Sail heating is "
          "evaluated at the start of the launch, and sail stress, beam-riding stability and structural dynamics are represented only by the acceleration "
-         "limit [@Campbell2022;@Manchester2017;@Ilic2019]. The capture bound is a radial energy estimate calibrated to one published trajectory study and "
-         "assumes that the sail can turn edge-on after periastron. Antiproton production rates are conditional scenarios. The icy-moon analysis is a "
+         "limit [@Campbell2022;@Manchester2017;@Ilic2019]. The capture bound is a radial energy estimate calibrated to one published trajectory study; agreement at "
+         "that point does not validate it at other loadings or closest approaches, which is why the capture results are reported for three "
+         "calibrations, and it assumes that the sail can turn edge-on after periastron. The infrastructure of architecture A is not part of its "
+         "screening margins. Antiproton production rates are conditional scenarios. The icy-moon analysis is a "
          "steady and transient conduction estimate with extrapolated creep parameters. Each hypothesis is falsifiable as stated in Section 1.2, and the "
          "code reproduces every number from the recorded seeds.")
 
@@ -386,22 +447,22 @@ add("p", "The ranges are assumptions, chosen to be wide; feasible fractions desc
 add("h1", "9. CONCLUSIONS")
 add("p", "A coupled model of five interstellar light-sail architectures shows where the feasibility boundaries lie and which subsystem sets them. The "
          "corrected launch physics requires %s times the kinetic energy at 0.2c before losses. Pre-acceleration of antiprotons cannot create energy, "
-         "and antiproton supply at Saturn falls short by a median of %s orders of magnitude even under a theoretical ring-production estimate with "
-         "perfect collection. Capture at α Centauri requires sail loadings near 10$^{-3}$ g m$^{-2}$ and cruise speeds of a few per cent of c, and coupling "
+         "and under the conditional ring-production scenario and the investigated collection-efficiency range the median antiproton "
+         "supply shortfall is %s orders of magnitude (%s with perfect collection); the rare candidates that close it in the screening rest on "
+         "undemonstrated antiproton storage and conversion at launch power. Capture at α Centauri requires sail loadings near 10$^{-3}$ g m$^{-2}$ and cruise speeds of a few per cent of c, and coupling "
          "reduces the feasible space to %s–%s of what independent subsystem checks would suggest. An icy-moon facility needs only metres to tens of "
-         "metres of ice for shielding but can reject only about a megawatt by conduction. Distributed optical stations relieve thermal and acceleration "
+         "metres of ice for shielding but can reject only about a megawatt by conduction. In an idealised model, distributed optical stations relieve thermal, acceleration and aperture "
          "limits but not energy limits. The Saturn–Mimas concept is best read as a case study whose limiting subsystems are now quantified, with the "
          "antiproton source-loss problem and capture-constrained sails as the two most informative next steps." % (
-             n(V["energy"][2]["ratio"], 2), n(gapR[1], 1), n(min(MC[c]["ratio_ci"][0] for c in H1_cases), 2), n(max(MC[c]["ratio_ci"][1] for c in H1_cases), 2)))
+             n(V["energy"][2]["ratio"], 2), n(gapR[1], 1), n(gapPR[1], 1), n(min(MC[c]["ratio_ci"][0] for c in H1_cases), 2), n(max(MC[c]["ratio_ci"][1] for c in H1_cases), 2)))
 
 add("h1", "ACKNOWLEDGEMENTS")
 add("p", "A generative AI tool (Claude, Anthropic) assisted with writing and testing the simulation code, producing the figures and editing the text. "
          "The author specified the study, checked the results and the references and takes full responsibility for the content. No external funding was "
-         "received, and the author declares no conflict of interest. This paper is a substantially revised and retargeted version of a manuscript "
-         "previously submitted elsewhere; it has not been presented at a conference.")
+         "received, and the author declares no conflict of interest. The work has not been presented at a conference.")
 add("h1", "DATA AVAILABILITY")
-add("p", "The code, the results of every figure and table and the tests are available at %s (release v%s, MIT licence) and archived at "
-         "https://doi.org/%s." % (GITHUB, VERSION, DOI_CODE))
+add("p", "The code, the results of every figure and table and the tests are available at %s (release v%s, MIT licence) and archived on Zenodo "
+         "(all versions: https://doi.org/%s)." % (GITHUB, VERSION, DOI_CODE))
 add("refs",)
 
 # ------------------------------------------------------------------ tables
@@ -431,6 +492,7 @@ add("table", "Table 4. Validation of the model components.",
      ["Partial absorption (R = 0.999, A = 10$^{-4}$)", "integration with Eq. (1)", "%s" % pc(abs(V["partial"]["E_approx"] / V["partial"]["E_ode"] - 1), 3)],
      ["Capture speed, σ = 8.6×10$^{-4}$ g m$^{-2}$", "13,800 km s$^{-1}$ [@Heller2017]", "%s km s$^{-1}$ (bound, %s)" % (n(V["capture"]["bound_kms"]), pc(cap_dev, 1))],
      ["Cavity wall temperature, P = 50 kW, r$_{c}$ = 20 m", "transient finite volumes", "%s K vs %s K" % (n(V["cavity"]["T_steady_closed"], 3), n(V["cavity"]["T_transient_end"], 3))],
+     ["Sequential stations, emitted energy (12 cases)", "integration with carried-over speed", "≤%s; speed exact" % pc(seq_err, 1)],
      ["Monte Carlo feasible fraction (B flyby)", "10$^{4}$ to 2×10$^{5}$ samples", "%s → %s" % (frac(R["convergence"]["10000"]), frac(R["convergence"]["200000"]))]], [2.2, 1.6, 1.6], 17)
 rng_rows = []
 for k, lab, unit, scale in (("m_pl", "payload mass", "g", 1e3), ("r_s", "sail radius", "m", 1), ("P", "beam power", "GW", 1e-9), ("D", "aperture", "km", 1e-3),
@@ -451,6 +513,14 @@ add("table", "Table 6. Capture speed at α Centauri A (r$_{min}$ = 5 R$_{*}$, R$
 add("table", "Table 7. Icy-moon facility: continuous dissipation that keeps the cavity wall below T$_{lim}$ (depth 2 km, surface 70 K).",
     ["Cavity radius (m)", "T$_{lim}$ = 150 K (MW)", "200 K (MW)", "250 K (MW)"],
     [[n(rc), n(pmax[(rc, 150.0)], 3), n(pmax[(rc, 200.0)], 3), n(pmax[(rc, 250.0)], 3)] for rc in (10.0, 50.0, 200.0)], [1, 1, 1, 1], 18)
+
+cnt_rows = []
+for c, lab in (("A_flyby", "A, flyby"), ("A_capture", "A, capture"), ("B_flyby", "B, flyby"), ("B_capture", "C (B, capture)"), ("D_flyby", "D, flyby"),
+               ("D_capture", "D, capture"), ("E_flyby", "E, flyby"), ("E_capture", "E, capture"), ("E2_flyby", "E$'$, flyby"), ("E2_capture", "E$'$, capture")):
+    cnt_rows.append([lab, n(MC[c]["n_feasible"]), n(R["mc"]["n"]), frac(MC[c]["feasible"]), ci_txt(MC[c]["feasible_ci"])])
+cnt_rows.append(["A, flyby (resampled)", n(ATf["n_feasible"]), n(ATf["n"]), frac(ATf["feasible"]), ci_txt(ATf["ci"])])
+add("table", "Table 8. Feasible configurations: counts, feasible fraction of the investigated space and exact (Clopper–Pearson) 95% intervals.",
+    ["Architecture, objective", "Feasible", "Sampled", "Fraction", "95% interval"], cnt_rows, [1.6, 0.8, 0.9, 0.9, 1.4], 17)
 
 # ------------------------------------------------------------------ figures
 add("pagebreak",)

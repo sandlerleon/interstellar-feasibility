@@ -63,3 +63,43 @@ def test_margins_sign_convention():
     for k in keys:
         r = ev["R"][k] / ev["C"][k]
         assert np.allclose(Mi[k][np.isfinite(r)], 1 - r[np.isfinite(r)])
+
+
+def test_supply_units():
+    # 2 ng/yr and 250 ug/yr expressed in kg/yr
+    assert M.Q_EARTH == pytest.approx(2e-12)
+    assert M.Q_RING == pytest.approx(2.5e-7)
+    assert M.NG * 1e3 == pytest.approx(1e-9)            # 1 ng = 1e-9 g
+
+
+def test_capture_coefficient_override():
+    rng = np.random.default_rng(2)
+    S = M.sample(500, rng)
+    v1 = M.evaluate(S, "B", "capture")["C"]["capture"]
+    S["kappa"] = np.full(500, 0.8)
+    v2 = M.evaluate(S, "B", "capture")["C"]["capture"]
+    assert np.allclose(v2 / v1, (0.8 / P.KAPPA) ** 2)
+
+
+def test_distributed_variants_aperture():
+    rng = np.random.default_rng(3)
+    S = M.sample(200, rng)
+    N = np.floor(S["N_st"])
+    assert np.allclose(M.evaluate(S, "E", "flyby")["R"]["aperture"], S["D"] / np.sqrt(N))
+    assert np.allclose(M.evaluate(S, "E2", "flyby")["R"]["aperture"], S["D"])
+
+
+def test_sequential_stations_match_approximation():
+    m, Ptot, Dtot, r, b, N = 2e-3, 1e11, 1e4, 2.0, 0.1, 4
+    S = {k: np.array([v]) for k, v in dict(m_pl=m / 2, sig_s=(m / 2) / (np.pi * r * r), r_s=r, P=Ptot, D=Dtot, beta=b, N_st=N, R_L=1.0, A_L=0.0,
+                                         eps=0.5, T_max=1500.0, a_max=1e9, eta_L=0.5, T_cap=1e4, P_cap_s=1e14, D_cap_s=1e7, e_st=1e6, M_st=1e12).items()}
+    ev = M.evaluate(S, "E", "flyby")
+    o = P.sequential_ode(m, Ptot / N, Dtot / np.sqrt(N), r, b, N)
+    assert o["beta_end"] == pytest.approx(b, rel=1e-6)          # speed is exact: the illumination integrals add
+    assert ev["E_src"][0] == pytest.approx(o["E_src"], rel=0.03)
+
+
+def test_clopper_pearson():
+    from isf.studies import cp_interval
+    lo, hi = cp_interval(2, 200000)
+    assert lo < 1e-5 < hi and hi < 5e-5

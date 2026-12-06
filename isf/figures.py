@@ -122,14 +122,15 @@ def fig5_matrix():
     cases = R["mc"]["cases"]
     rows = [("A_flyby", "A antimatter, flyby"), ("A_capture", "A antimatter, capture"), ("B_flyby", "B ground array, flyby"),
             ("B_capture", "C ground array, capture"), ("D_flyby", "D space array, flyby"), ("D_capture", "D space array, capture"),
-            ("E_flyby", "E distributed, flyby"), ("E_capture", "E distributed, capture")]
+            ("E_flyby", "E distributed, flyby"), ("E_capture", "E distributed, capture"),
+            ("E2_flyby", "E' distributed (per-station cap), flyby"), ("E2_capture", "E' distributed (per-station cap), capture")]
     cols = [k for k in ORDER if any(k in cases[r]["keys"] for r, _ in rows)]
     Z = np.full((len(rows), len(cols)), np.nan)
     for i, (r, _) in enumerate(rows):
         for j, k in enumerate(cols):
             if k in cases[r]["marginal_pass"]:
                 Z[i, j] = 1.0 - cases[r]["marginal_pass"][k]
-    fig, ax = plt.subplots(figsize=(7.0, 3.4))
+    fig, ax = plt.subplots(figsize=(7.0, 4.0))
     im = ax.imshow(Z, cmap="Reds", vmin=0, vmax=1, aspect="auto")
     for i in range(len(rows)):
         for j in range(len(cols)):

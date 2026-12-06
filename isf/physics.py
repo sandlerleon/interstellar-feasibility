@@ -257,3 +257,36 @@ def ice_depth_for_proton(E_MeV, rho=0.92):
     """ice thickness (m) equal to the CSDA range of a proton of energy E (MeV)"""
     R = np.exp(np.interp(np.log(E_MeV), np.log(PSTAR_E), np.log(PSTAR_R)))
     return R / rho / 100.0
+
+
+def sequential_ode(m, P_st, D_st, r, b_target, N, R=1.0, A=0.0):
+    """Independent check of the distributed-station approximation: N identical stations (power P_st, aperture D_st) are
+    placed along the launch path at spacing L_sep; station i illuminates the sail only while x lies in [s_i, s_i+1), with
+    the Airy interception of its own distance x - s_i, and the sail enters each station's range with the speed it carries
+    from the previous one.  L_sep is chosen so that each station supplies 1/N of the closed-form illumination integral.
+    Returns dict(beta_end, t_end, x_end, E_src) from adaptive integration; E_src sums each station's emission window
+    P_st [(t_off - (x_off - s_i)/c) - (t_on - (x_on - s_i)/c)]."""
+    from scipy.integrate import solve_ivp
+    ell = range_scale(D_st, r)
+    Xreq = m * C ** 3 * Q_of_k(k_of_beta(b_target)) / (12.0 * P_st * (R + 0.5 * A))
+    L_sep = float(x_of_X(Xreq / N, ell))
+    if not np.isfinite(L_sep):
+        return None
+    y = [0.0, 0.0]; t = 0.0; E = 0.0
+    for i in range(N):
+        s_i = i * L_sep
+        x_on, t_on = y[0], t
+
+        def rhs(tt, yy, s_i=s_i):
+            x, p = yy
+            b = p / np.sqrt(p * p + (m * C) ** 2)
+            f = float(encircled(ell / max(x - s_i, 1e-12)))
+            return [b * C, P_st * f * (1.0 - b) / C * (A + 2.0 * R / (1.0 + b))]
+
+        ev = lambda tt, yy, s_i=s_i: yy[0] - (s_i + L_sep)
+        ev.terminal = True
+        s = solve_ivp(rhs, (t, t + 1e9), y, events=ev, rtol=1e-10, atol=[1e-6, 1e-18], method="DOP853")
+        t = s.t[-1]; y = [s.y[0, -1], s.y[1, -1]]
+        E += P_st * ((t - (y[0] - s_i) / C) - (t_on - (x_on - s_i) / C))
+    p = y[1]
+    return {"beta_end": float(p / np.sqrt(p * p + (m * C) ** 2)), "t_end": float(t), "x_end": float(y[0]), "E_src": float(E), "L_sep": L_sep}
